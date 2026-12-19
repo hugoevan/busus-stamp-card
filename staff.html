@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bu Sus Staff</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<section class="screen" id="pinScreen" hidden>
+ <form class="panel" id="pinForm">
+  <h2>Staff login</h2>
+  <p class="lead">Warung Bu Sus loyalty cards. For staff only.</p>
+  <label for="pin">Staff PIN</label>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off" required>
+  <div class="ctrl" style="margin-top:12px"><button class="main big" type="submit">Log in</button></div>
+  <div class="msg" id="pinMsg"></div>
+ </form>
+</section>
+
+<section class="screen" id="dash" hidden>
+ <div class="topbar"><h1>Warung <span>Bu Sus</span> staff</h1><button id="lock">Lock</button></div>
+
+ <div class="panel" id="findPanel">
+  <h2>Find a card</h2>
+  <button class="main big" id="scanBtn">Scan customer's QR</button>
+  <div id="reader" hidden></div>
+  <label for="q">Or type the card code or phone number</label>
+  <form class="ctrl" id="findForm" style="margin-top:0"><input id="q" placeholder="ADAF51 or 0812…" style="flex:3"><button type="submit">Open</button></form>
+  <div class="msg" id="findMsg"></div>
+ </div>
+
+ <div class="panel" id="cardPanel" hidden>
+  <p class="code" id="who"></p>
+  <h2 id="stampCount"></h2>
+  <div class="grid" id="grid" style="margin:8px 0 18px;padding:0"></div>
+  <button class="main big" id="stamp">Add stamp</button>
+  <div class="ctrl">
+   <button id="drink">Give free drink</button>
+   <button id="meal">Give noodles + snack</button>
+  </div>
+  <div class="msg" id="actMsg"></div>
+  <button class="link" id="next">Next customer</button>
+ </div>
+</section>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const db=supabase.createClient(window.SUPABASE_URL,window.SUPABASE_ANON_KEY);
+let pin=null,card=null,scanner=null;
+try{pin=sessionStorage.getItem('busus-pin')}catch(e){}
+
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.hidden=s.id!==id)}
+for(let i=1;i<=10;i++){const s=document.createElement('div');s.className='slot'+(i%5?'':' reward');
+ s.innerHTML=i%5?i:(i==5?'🥤<small>FREE DRINK</small>':'🍜<small>NOODLES + SNACK</small>');$('grid').append(s)}
+
+async function call(fn,args,msgEl){
+ msgEl.className='msg';msgEl.textContent='…';
+ const {data,error}=await db.rpc(fn,{...args,p_pin:pin});
+ const err=error?.message||data?.error;
+ if(err){msgEl.className='msg err';msgEl.textContent=err;if(/Wrong staff PIN/.test(err))lock();return null}
+ msgEl.textContent='';return data;
+}
+
+function render(){
+ $('cardPanel').hidden=!card;$('findPanel').hidden=!!card;if(!card)return;
+ const n=card.stamps;
+ $('who').textContent=card.name.toUpperCase()+' · CARD '+card.short_code+(card.cards_completed?` · ${card.cards_completed} full card${card.cards_completed>1?'s':''}`:'');
+ $('stampCount').textContent=n+' / 10 stamps';
+ [...$('grid').children].forEach((s,i)=>s.classList.toggle('on',i<n));
+ $('grid').children[4].classList.toggle('used',card.drink_redeemed);
+ $('stamp').disabled=n>=10;$('drink').disabled=!card.drink_ready;$('meal').disabled=!card.meal_ready;
+}
+
+function lock(){pin=null;try{sessionStorage.removeItem('busus-pin')}catch(e){}stopScan();card=null;show('pinScreen')}
+$('lock').onclick=lock;
+
+$('pinForm').onsubmit=async e=>{e.preventDefault();
+ const p=$('pin').value;$('pinMsg').className='msg';$('pinMsg').textContent='…';
+ const {data,error}=await db.rpc('staff_login',{p_pin:p});const err=error?.message||data?.error;
+ if(err){$('pinMsg').className='msg err';$('pinMsg').textContent=err;return}
+ pin=p;try{sessionStorage.setItem('busus-pin',p)}catch(e){}$('pin').value='';$('pinMsg').textContent='';show('dash');render()};
+
+async function find(q){stopScan();const d=await call('staff_find_card',{p_query:q},$('findMsg'));if(d){card=d;$('actMsg').textContent='';render()}}
+$('findForm').onsubmit=e=>{e.preventDefault();find($('q').value)};
+
+function stopScan(){if(scanner){scanner.stop().catch(()=>{});scanner=null}$('reader').hidden=true;$('scanBtn').textContent="Scan customer's QR"}
+$('scanBtn').onclick=async()=>{
+ if(scanner)return stopScan();
+ $('reader').hidden=false;$('scanBtn').textContent='Stop scanning';
+ scanner=new Html5Qrcode('reader');
+ try{await scanner.start({facingMode:'environment'},{fps:10,qrbox:220},t=>find(t))}
+ catch(e){stopScan();$('findMsg').className='msg err';$('findMsg').textContent='Camera not available. Allow camera access, or type the card code.'}};
+
+async function act(fn,args,done){const d=await call(fn,{p_card_id:card.id,...args},$('actMsg'));if(d){card=d;render();$('actMsg').textContent=done}}
+$('stamp').onclick=()=>act('staff_add_stamp',{},'Stamp added ✓');
+$('drink').onclick=()=>act('staff_redeem',{p_reward:'drink'},'Free drink given ✓');
+$('meal').onclick=()=>act('staff_redeem',{p_reward:'meal'},'Noodles + snack given ✓ Card restarted.');
+$('next').onclick=()=>{card=null;$('q').value='';render()};
+
+show(pin?'dash':'pinScreen');render();
+</script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Warung Bu Sus Card</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<section class="screen" id="welcome" hidden>
+ <img src="front.webp" alt="Warung Bu Sus Loyalty Card" style="width:100%;border-radius:18px">
+ <p class="lead" style="text-align:center">Collect a stamp with every order. 5 stamps gets you a free drink, 10 gets you free noodles + a snack.</p>
+ <button class="main big" id="goNew">Get a new card</button>
+ <button class="big" id="goLogin">I already have a card</button>
+</section>
+
+<section class="screen" id="newCard" hidden>
+ <form class="panel" id="newForm">
+  <h2>Get your card</h2>
+  <label for="nName">Your name</label><input id="nName" required maxlength="60" autocomplete="given-name">
+  <label for="nPhone">Phone number</label>
+  <input id="nPhone" required inputmode="tel" autocomplete="tel" placeholder="0812…">
+  <p class="lead" style="margin-top:6px">You'll use this number and your card code to open your card on another phone.</p>
+  <div class="ctrl" style="margin-top:12px"><button class="main big" type="submit">Create my card</button></div>
+  <div class="msg" id="nMsg"></div>
+ </form>
+ <button class="link goback">Back</button>
+</section>
+
+<section class="screen" id="login" hidden>
+ <form class="panel" id="loginForm">
+  <h2>Open your card</h2>
+  <label for="lPhone">Phone number</label><input id="lPhone" required inputmode="tel" autocomplete="tel" placeholder="0812…">
+  <label for="lCode">Card code</label><input id="lCode" required maxlength="6" autocapitalize="characters" placeholder="ADAF51" style="text-transform:uppercase;letter-spacing:2px">
+  <p class="lead" style="margin-top:6px">The 6-character code is on your card. Lost it? Show your phone number to staff at the counter.</p>
+  <div class="ctrl" style="margin-top:12px"><button class="main big" type="submit">Open my card</button></div>
+  <div class="msg" id="lMsg"></div>
+ </form>
+ <button class="link goback">Back</button>
+</section>
+
+<section class="screen" id="cardView" hidden>
+ <div class="scene" id="scene" role="button" aria-label="Flip card">
+  <div class="card">
+   <div class="face front"><img src="front.webp" alt="Warung Bu Sus Loyalty Card"></div>
+   <div class="face back">
+    <div class="head"><h1>Warung <span>Bu Sus</span></h1><div class="count" id="count">0 / 10</div></div>
+    <p class="code" id="code"></p>
+    <p class="sub">One stamp for every order. Show this card at the counter.</p>
+    <div class="grid" id="grid"></div>
+    <div class="foot">
+     <div class="perk"><b>5 stamps</b>Free drink of your choice</div>
+     <div class="perk"><b>10 stamps</b>Free noodles + a snack, then start a new card</div>
+    </div>
+   </div>
+  </div>
+ </div>
+ <p class="hint">Tap the card to flip it</p>
+ <div class="qrbox">
+  <div id="qr"></div>
+  <div><span>Show this to staff to get a stamp</span><b id="qrCode"></b><span id="reward"></span></div>
+ </div>
+ <button class="link" id="logout">Not you? Log out of this card</button>
+</section>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const db=supabase.createClient(window.SUPABASE_URL,window.SUPABASE_ANON_KEY);
+let card=null;
+
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.hidden=s.id!==id);scrollTo(0,0)}
+document.querySelectorAll('.goback').forEach(b=>b.onclick=()=>show('welcome'));
+$('goNew').onclick=()=>show('newCard');
+$('goLogin').onclick=()=>show('login');
+
+for(let i=1;i<=10;i++){const s=document.createElement('div');s.className='slot'+(i%5?'':' reward');
+ s.innerHTML=i%5?i:(i==5?'🥤<small>FREE DRINK</small>':'🍜<small>NOODLES + SNACK</small>');$('grid').append(s)}
+
+function save(id){try{id?localStorage.setItem('busus-card',id):localStorage.removeItem('busus-card')}catch(e){}}
+function saved(){try{return localStorage.getItem('busus-card')}catch(e){return null}}
+
+function render(){
+ const n=card.stamps;
+ [...$('grid').children].forEach((s,i)=>s.classList.toggle('on',i<n));
+ $('grid').children[4].classList.toggle('used',card.drink_redeemed);
+ $('count').textContent=n+' / 10';
+ $('code').textContent='CARD '+card.short_code+' · '+card.name.toUpperCase();
+ $('qrCode').textContent=card.short_code;
+ $('reward').textContent=card.meal_ready?'🍜 Free noodles + snack ready!':card.drink_ready?'🥤 Free drink ready!':`${Math.max(0,(n<5&&!card.drink_redeemed?5:10)-n)} more to your next reward`;
+ const q=qrcode(0,'M');q.addData(card.id);q.make();$('qr').innerHTML=q.createImgTag(4,0);
+ show('cardView');$('scene').classList.add('flipped');
+}
+
+async function call(fn,args,msgEl){
+ msgEl.className='msg';msgEl.textContent='…';
+ const {data,error}=await db.rpc(fn,args);
+ const err=error?.message||data?.error;
+ if(err){msgEl.className='msg err';msgEl.textContent=err;return null}
+ msgEl.textContent='';return data;
+}
+function open(d){card=d;save(d.id);render()}
+
+$('newForm').onsubmit=async e=>{e.preventDefault();
+ const d=await call('create_card',{p_name:$('nName').value,p_phone:$('nPhone').value},$('nMsg'));
+ if(d)open(d);
+ else if(/already has a card/.test($('nMsg').textContent)){$('lPhone').value=$('nPhone').value;show('login');
+  $('lMsg').className='msg';$('lMsg').textContent='This number already has a card. Enter your card code to open it.'}};
+
+$('loginForm').onsubmit=async e=>{e.preventDefault();
+ const d=await call('customer_login',{p_phone:$('lPhone').value,p_code:$('lCode').value},$('lMsg'));if(d)open(d)};
+
+$('logout').onclick=()=>{if(confirm('Log out of this card on this phone? Your stamps stay safe. You can open it again with your phone number and card code.')){save(null);card=null;show('welcome')}};
+$('scene').onclick=()=>$('scene').classList.toggle('flipped');
+
+async function refresh(){if(!card)return;const {data}=await db.rpc('get_card',{p_card_id:card.id});if(data){card=data;render()}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+setInterval(()=>{if(!document.hidden)refresh()},5000);
+
+(async()=>{const id=new URL(location).searchParams.get('card')||saved();
+ if(id){const {data}=await db.rpc('get_card',{p_card_id:id});if(data){history.replaceState(null,'',location.pathname);open(data);return}}
+ show('welcome')})();
+</script>
+</body>
+</html>
